@@ -27,7 +27,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://localhost:3000",
+      "value": "https://clinicq-backend-ssvp.onrender.com",
       "type": "string"
     },
     {
@@ -42,7 +42,7 @@
     },
     {
       "key": "adminPassword",
-      "value": "Password123",
+      "value": "Admin@ClinicQ!2026",
       "type": "string"
     },
     {
