@@ -4,12 +4,14 @@ const app = require('./app');
 const { connectMongo } = require('./config/mongo');
 const { initTables } = require('./config/sqlite');
 const { ensureBootstrapAdmin } = require('./config/bootstrap');
+const { seedDemoData } = require('./config/demoSeed');
 
 async function startServer() {
   try {
     await initTables();
     console.log('SQLite ready');
     await ensureBootstrapAdmin();
+    await seedDemoData();
     await connectMongo();
 
     const port = process.env.PORT || 3000;

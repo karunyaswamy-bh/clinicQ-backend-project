@@ -5,6 +5,7 @@ import {
   FileText,
   Loader2,
   Paperclip,
+  Pencil,
   Play,
   Trash2,
   Upload,
@@ -37,6 +38,7 @@ export default function AppointmentsPage() {
   const [newPrescription, setNewPrescription] = useState('');
   const [newAdvice, setNewAdvice] = useState('');
   const [newFollowUpDate, setNewFollowUpDate] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState(null);
   const [savingNote, setSavingNote] = useState(false);
 
   const [docModalAppt, setDocModalAppt] = useState(null);
@@ -128,6 +130,22 @@ export default function AppointmentsPage() {
     }
   };
 
+  const resetNoteForm = () => {
+    setEditingNoteId(null);
+    setNewDiagnosis('');
+    setNewPrescription('');
+    setNewAdvice('');
+    setNewFollowUpDate('');
+  };
+
+  const handleEditNote = (note) => {
+    setEditingNoteId(note._id);
+    setNewDiagnosis(note.diagnosis || '');
+    setNewPrescription(Array.isArray(note.prescription) ? note.prescription.join(', ') : '');
+    setNewAdvice(note.advice || '');
+    setNewFollowUpDate(note.followUpDate ? String(note.followUpDate).slice(0, 10) : '');
+  };
+
   const handleAddNote = async (e) => {
     e.preventDefault();
     if (!notesModalAppt) return;
@@ -139,18 +157,18 @@ export default function AppointmentsPage() {
         .map((item) => item.trim())
         .filter(Boolean);
       const payload = {
-        appointmentId: notesModalAppt.id,
         diagnosis: newDiagnosis.trim(),
         prescription: rxList,
+        advice: newAdvice.trim() || undefined,
+        followUpDate: newFollowUpDate || undefined,
       };
-      if (newAdvice.trim()) payload.advice = newAdvice.trim();
-      if (newFollowUpDate) payload.followUpDate = newFollowUpDate;
 
-      await api.post('/notes', payload);
-      setNewDiagnosis('');
-      setNewPrescription('');
-      setNewAdvice('');
-      setNewFollowUpDate('');
+      if (editingNoteId) {
+        await api.put(`/notes/${editingNoteId}`, payload);
+      } else {
+        await api.post('/notes', { ...payload, appointmentId: notesModalAppt.id });
+      }
+      resetNoteForm();
       await openNotes(notesModalAppt);
     } catch (err) {
       setError(extractApiError(err, 'Failed to save consultation note'));
@@ -389,7 +407,10 @@ export default function AppointmentsPage() {
       <Modal
         open={Boolean(notesModalAppt)}
         title={notesModalAppt ? `Consultation Notes — Appointment #${notesModalAppt.id}` : 'Notes'}
-        onClose={() => setNotesModalAppt(null)}
+        onClose={() => {
+          setNotesModalAppt(null);
+          resetNoteForm();
+        }}
       >
         {notesLoading ? (
           <div className="flex items-center justify-center py-6 text-slate-500">
@@ -437,14 +458,24 @@ export default function AppointmentsPage() {
                         )}
                       </div>
                       {user?.role === 'doctor' && n._id && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteNote(n._id)}
-                          title="Delete note"
-                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEditNote(n)}
+                            title="Edit note"
+                            className="rounded-lg p-1 text-slate-400 hover:bg-teal-50 hover:text-teal-700"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteNote(n._id)}
+                            title="Delete note"
+                            className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -455,7 +486,7 @@ export default function AppointmentsPage() {
             {user?.role === 'doctor' && (
               <form onSubmit={handleAddNote} className="space-y-3 border-t border-slate-100 pt-3">
                 <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  Add Consultation Note
+                  {editingNoteId ? 'Edit Consultation Note' : 'Add Consultation Note'}
                 </h3>
                 <input
                   type="text"
@@ -490,14 +521,23 @@ export default function AppointmentsPage() {
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                   />
                 </div>
-                <div className="flex justify-end">
+                <div className="flex justify-end gap-2">
+                  {editingNoteId && (
+                    <button
+                      type="button"
+                      onClick={resetNoteForm}
+                      className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
                   <button
                     type="submit"
                     disabled={savingNote}
                     className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-60"
                   >
                     {savingNote && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    Save Note
+                    {editingNoteId ? 'Update Note' : 'Save Note'}
                   </button>
                 </div>
               </form>
