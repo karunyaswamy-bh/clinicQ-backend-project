@@ -1,0 +1,392 @@
+import {
+  CalendarCheck,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Play,
+  UserCheck,
+  XCircle,
+} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import Alert from '../components/Alert';
+import EmptyState from '../components/EmptyState';
+import Modal from '../components/Modal';
+import { useAuth } from '../context/AuthContext';
+import api, { extractApiError } from '../lib/api';
+import { formatStatus, STATUS_BADGE_STYLES } from '../lib/format';
+
+const STATUS_OPTIONS = ['', 'booked', 'checked_in', 'in_consultation', 'completed', 'cancelled'];
+
+export default function AppointmentsPage() {
+  const { user } = useAuth();
+  const [appointments, setAppointments] = useState([]);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+
+  const [notesModalAppt, setNotesModalAppt] = useState(null);
+  const [notes, setNotes] = useState([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [newDiagnosis, setNewDiagnosis] = useState('');
+  const [newPrescription, setNewPrescription] = useState('');
+  const [newNoteText, setNewNoteText] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+
+  const loadAppointments = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const url = statusFilter ? `/appointments?status=${statusFilter}` : '/appointments';
+      const res = await api.get(url);
+      const list = res.data.appointments || res.data.data || res.data || [];
+      setAppointments(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to load appointments'));
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter]);
+
+  useEffect(() => {
+    loadAppointments();
+  }, [loadAppointments]);
+
+  const handleCheckIn = async (id) => {
+    setBusyId(id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.post(`/queue/check-in/${id}`);
+      const qNum = res.data.queue_number ?? res.data.appointment?.queue_number;
+      setNotice(qNum ? `Checked in! Assigned Queue #${qNum}.` : 'Patient checked in.');
+      await loadAppointments();
+    } catch (err) {
+      setError(extractApiError(err, 'Check-in failed'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleStatusChange = async (id, nextStatus) => {
+    setBusyId(id);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.patch(`/appointments/${id}/status`, { status: nextStatus });
+      setNotice(`Appointment #${id} updated to ${formatStatus(nextStatus)}.`);
+      await loadAppointments();
+    } catch (err) {
+      setError(extractApiError(err, 'Status update failed'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancel = async (id) => {
+    setBusyId(id);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.patch(`/appointments/${id}/cancel`);
+      setNotice(`Appointment #${id} cancelled.`);
+      await loadAppointments();
+    } catch (err) {
+      setError(extractApiError(err, 'Cancellation failed'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openNotes = async (appt) => {
+    setNotesModalAppt(appt);
+    setNotes([]);
+    setNotesLoading(true);
+    setError(null);
+    try {
+      const res = await api.get(`/notes?appointment_id=${appt.id}`);
+      const list = res.data.notes || res.data.data || res.data || [];
+      setNotes(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to load consultation notes'));
+    } finally {
+      setNotesLoading(false);
+    }
+  };
+
+  const handleAddNote = async (e) => {
+    e.preventDefault();
+    if (!notesModalAppt) return;
+    setSavingNote(true);
+    setError(null);
+    try {
+      await api.post('/notes', {
+        appointment_id: notesModalAppt.id,
+        diagnosis: newDiagnosis.trim(),
+        prescription: newPrescription.trim(),
+        notes: newNoteText.trim(),
+      });
+      setNewDiagnosis('');
+      setNewPrescription('');
+      setNewNoteText('');
+      await openNotes(notesModalAppt);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to save consultation note'));
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Appointments</h1>
+          <p className="text-sm text-slate-500">
+            Track scheduled visits, queue numbers, status transitions, and consultation notes.
+          </p>
+        </div>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+        >
+          {STATUS_OPTIONS.map((opt) => (
+            <option key={opt || 'all'} value={opt}>
+              {opt ? formatStatus(opt) : 'All statuses'}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {notice && <Alert variant="success" message={notice} onClose={() => setNotice(null)} />}
+      {error && (
+        <Alert
+          variant="error"
+          message={error.message}
+          details={error.details}
+          onClose={() => setError(null)}
+        />
+      )}
+
+      {loading ? (
+        <div className="flex items-center justify-center py-16 text-slate-500">
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-teal-600" />
+          <span className="text-sm">Loading appointments...</span>
+        </div>
+      ) : appointments.length === 0 ? (
+        <EmptyState
+          icon={CalendarCheck}
+          title="No appointments found"
+          description="Booked appointments matching the selected filter will appear here."
+        />
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">ID</th>
+                  <th className="px-4 py-3">Patient</th>
+                  <th className="px-4 py-3">Slot</th>
+                  <th className="px-4 py-3">Queue</th>
+                  <th className="px-4 py-3">Reason</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {appointments.map((appt) => (
+                  <tr key={appt.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-semibold text-slate-700">#{appt.id}</td>
+                    <td className="px-4 py-3 text-slate-900">
+                      {appt.patient_name || `Patient #${appt.patient_id}`}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      <div>{appt.slot_date || '—'}</div>
+                      <div className="text-xs text-slate-400">{appt.start_time || ''}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {appt.queue_number ? (
+                        <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                          Q-{appt.queue_number}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="max-w-[200px] truncate px-4 py-3 text-xs text-slate-600">
+                      {appt.reason || '—'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                          STATUS_BADGE_STYLES[appt.status] ||
+                          'border-slate-200 bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {formatStatus(appt.status)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        {user?.role === 'admin' && appt.status === 'booked' && (
+                          <button
+                            type="button"
+                            disabled={busyId === appt.id}
+                            onClick={() => handleCheckIn(appt.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60"
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                            Check In
+                          </button>
+                        )}
+
+                        {(user?.role === 'doctor' || user?.role === 'admin') &&
+                          appt.status === 'checked_in' && (
+                            <button
+                              type="button"
+                              disabled={busyId === appt.id}
+                              onClick={() => handleStatusChange(appt.id, 'in_consultation')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-100 disabled:opacity-60"
+                            >
+                              <Play className="h-3.5 w-3.5" />
+                              Start
+                            </button>
+                          )}
+
+                        {(user?.role === 'doctor' || user?.role === 'admin') &&
+                          appt.status === 'in_consultation' && (
+                            <button
+                              type="button"
+                              disabled={busyId === appt.id}
+                              onClick={() => handleStatusChange(appt.id, 'completed')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Complete
+                            </button>
+                          )}
+
+                        {user?.role === 'patient' && appt.status === 'booked' && (
+                          <button
+                            type="button"
+                            disabled={busyId === appt.id}
+                            onClick={() => handleCancel(appt.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            Cancel
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => openNotes(appt)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          Notes
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <Modal
+        open={Boolean(notesModalAppt)}
+        title={notesModalAppt ? `Consultation Notes — Appointment #${notesModalAppt.id}` : 'Notes'}
+        onClose={() => setNotesModalAppt(null)}
+      >
+        {notesLoading ? (
+          <div className="flex items-center justify-center py-6 text-slate-500">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-teal-600" />
+            <span className="text-sm">Loading notes...</span>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {notes.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs text-slate-500">
+                No consultation notes recorded for this appointment yet.
+              </p>
+            ) : (
+              <div className="max-h-56 space-y-2.5 overflow-y-auto">
+                {notes.map((n, idx) => (
+                  <div
+                    key={n._id || n.id || idx}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+                  >
+                    {n.diagnosis && (
+                      <div>
+                        <span className="font-semibold text-slate-700">Diagnosis:</span>{' '}
+                        {n.diagnosis}
+                      </div>
+                    )}
+                    {n.prescription && (
+                      <div className="mt-1">
+                        <span className="font-semibold text-slate-700">Prescription:</span>{' '}
+                        {n.prescription}
+                      </div>
+                    )}
+                    {n.notes && (
+                      <div className="mt-1 text-slate-600">
+                        <span className="font-semibold text-slate-700">Notes:</span> {n.notes}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {user?.role === 'doctor' && (
+              <form onSubmit={handleAddNote} className="space-y-3 border-t border-slate-100 pt-3">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Add Consultation Note
+                </h3>
+                <input
+                  type="text"
+                  required
+                  value={newDiagnosis}
+                  onChange={(e) => setNewDiagnosis(e.target.value)}
+                  placeholder="Diagnosis"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                />
+                <input
+                  type="text"
+                  value={newPrescription}
+                  onChange={(e) => setNewPrescription(e.target.value)}
+                  placeholder="Prescription (optional)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                />
+                <textarea
+                  rows={2}
+                  value={newNoteText}
+                  onChange={(e) => setNewNoteText(e.target.value)}
+                  placeholder="Additional notes"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingNote}
+                    className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-60"
+                  >
+                    {savingNote && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Save Note
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
