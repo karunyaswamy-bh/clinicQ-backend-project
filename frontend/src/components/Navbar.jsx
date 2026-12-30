@@ -1,4 +1,4 @@
-import { CalendarCheck, Check, Copy, LogOut, ShieldCheck, Stethoscope } from 'lucide-react';
+import { CalendarCheck, Check, Copy, LogOut, ShieldCheck, Stethoscope, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -72,6 +72,22 @@ export default function Navbar() {
               <CalendarCheck className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Appointments</span>
             </NavLink>
+
+            {(user.role === 'doctor' || user.role === 'admin') && (
+              <NavLink
+                to="/queue"
+                className={({ isActive }) =>
+                  `inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isActive
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`
+                }
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Queue</span>
+              </NavLink>
+            )}
 
             {user.role === 'admin' && (
               <NavLink

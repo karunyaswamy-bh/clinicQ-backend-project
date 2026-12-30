@@ -6,6 +6,7 @@ import AdminDashboardPage from './pages/AdminDashboardPage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import DoctorsPage from './pages/DoctorsPage';
 import LoginPage from './pages/LoginPage';
+import QueuePage from './pages/QueuePage';
 import RegisterPage from './pages/RegisterPage';
 
 export default function App() {
@@ -40,6 +41,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <AppointmentsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/queue"
+            element={
+              <ProtectedRoute>
+                <QueuePage />
               </ProtectedRoute>
             }
           />
