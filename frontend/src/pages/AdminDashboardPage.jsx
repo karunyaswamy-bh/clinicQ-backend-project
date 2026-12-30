@@ -1,4 +1,4 @@
-import { Download, Loader2, Plus, ShieldCheck, Stethoscope, Users } from 'lucide-react';
+import { Download, Loader2, Plus, ShieldCheck, Stethoscope, UserCheck, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import Alert from '../components/Alert';
 import api, { extractApiError, triggerBlobDownload } from '../lib/api';
@@ -11,6 +11,7 @@ export default function AdminDashboardPage() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [busyId, setBusyId] = useState(null);
 
   const [userId, setUserId] = useState('');
   const [specialization, setSpecialization] = useState('');
@@ -73,6 +74,22 @@ export default function AdminDashboardPage() {
       setError(extractApiError(err, 'Failed to export CSV'));
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleCheckIn = async (id) => {
+    setBusyId(id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.post(`/queue/check-in/${id}`);
+      const qNum = res.data.queue_number;
+      setNotice(qNum ? `Appointment #${id} checked in as Q-${qNum}.` : `Appointment #${id} checked in.`);
+      await loadData();
+    } catch (err) {
+      setError(extractApiError(err, 'Check-in failed'));
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -235,7 +252,8 @@ export default function AdminDashboardPage() {
                     <th className="pb-2 pr-3">Patient</th>
                     <th className="pb-2 pr-3">Date</th>
                     <th className="pb-2 pr-3">Queue</th>
-                    <th className="pb-2">Status</th>
+                    <th className="pb-2 pr-3">Status</th>
+                    <th className="pb-2 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -249,7 +267,7 @@ export default function AdminDashboardPage() {
                       <td className="py-2 pr-3 text-slate-600">
                         {a.queue_number ? `Q-${a.queue_number}` : '—'}
                       </td>
-                      <td className="py-2">
+                      <td className="py-2 pr-3">
                         <span
                           className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${
                             STATUS_BADGE_STYLES[a.status] ||
@@ -258,6 +276,21 @@ export default function AdminDashboardPage() {
                         >
                           {formatStatus(a.status)}
                         </span>
+                      </td>
+                      <td className="py-2 text-right">
+                        {a.status === 'booked' ? (
+                          <button
+                            type="button"
+                            disabled={busyId === a.id}
+                            onClick={() => handleCheckIn(a.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60"
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                            Check In
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
                       </td>
                     </tr>
                   ))}

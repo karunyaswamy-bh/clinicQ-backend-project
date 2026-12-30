@@ -7,6 +7,10 @@ import { useAuth } from '../context/AuthContext';
 import api, { extractApiError } from '../lib/api';
 import { formatCurrency } from '../lib/format';
 
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
 export default function DoctorsPage() {
   const { user } = useAuth();
   const [doctors, setDoctors] = useState([]);
@@ -14,8 +18,11 @@ export default function DoctorsPage() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('');
+  const [order, setOrder] = useState('asc');
 
   const [selectedDoctor, setSelectedDoctor] = useState(null);
+  const [slotViewDate, setSlotViewDate] = useState(todayIso);
   const [slots, setSlots] = useState([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [bookingSlot, setBookingSlot] = useState(null);
@@ -23,42 +30,58 @@ export default function DoctorsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [slotModalOpen, setSlotModalOpen] = useState(false);
-  const [slotDate, setSlotDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [slotDate, setSlotDate] = useState(todayIso);
   const [startTime, setStartTime] = useState('10:00');
   const [slotDoctorId, setSlotDoctorId] = useState('');
+
+  const myDoctorProfile = doctors.find((d) => Number(d.user_id) === Number(user?.id));
 
   const loadDoctors = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get('/doctors');
-      const list = res.data.doctors || res.data.data || res.data || [];
+      const params = new URLSearchParams();
+      if (sortBy) {
+        params.set('sortBy', sortBy);
+        params.set('order', order);
+      }
+      const query = params.toString();
+      const res = await api.get(query ? `/doctors?${query}` : '/doctors');
+      const list = res.data.data || res.data.doctors || [];
       setDoctors(Array.isArray(list) ? list : []);
     } catch (err) {
       setError(extractApiError(err, 'Failed to load doctors'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sortBy, order]);
 
   useEffect(() => {
     loadDoctors();
   }, [loadDoctors]);
 
-  const openDoctorSlots = async (doctor) => {
-    setSelectedDoctor(doctor);
+  const fetchSlotsForDate = useCallback(async (doctor, dateValue) => {
+    if (!doctor || !dateValue) return;
     setSlots([]);
     setSlotsLoading(true);
     setError(null);
     try {
-      const res = await api.get(`/doctors/${doctor.id}/slots`);
-      const list = res.data.slots || res.data.data || res.data || [];
+      const res = await api.get(`/doctors/${doctor.id}/slots?date=${encodeURIComponent(dateValue)}`);
+      const list = res.data.data || res.data.slots || [];
       setSlots(Array.isArray(list) ? list : []);
     } catch (err) {
       setError(extractApiError(err, 'Failed to load slots'));
     } finally {
       setSlotsLoading(false);
     }
+  }, []);
+
+  const openDoctorSlots = async (doctor) => {
+    const initialDate = todayIso();
+    setSelectedDoctor(doctor);
+    setSlotViewDate(initialDate);
+    setBookingSlot(null);
+    await fetchSlotsForDate(doctor, initialDate);
   };
 
   const handleBookSlot = async (e) => {
@@ -77,7 +100,7 @@ export default function DoctorsPage() {
       );
       setBookingSlot(null);
       setReason('');
-      await openDoctorSlots(selectedDoctor);
+      await fetchSlotsForDate(selectedDoctor, slotViewDate);
     } catch (err) {
       setError(extractApiError(err, 'Could not book slot'));
     } finally {
@@ -91,18 +114,25 @@ export default function DoctorsPage() {
     setError(null);
     setNotice(null);
     try {
-      const payload = {
+      const targetDoctorId =
+        user.role === 'admin'
+          ? Number(slotDoctorId)
+          : Number(slotDoctorId || myDoctorProfile?.id);
+      if (!targetDoctorId) {
+        setError({ message: 'Doctor profile not found for this account.', details: [] });
+        setSubmitting(false);
+        return;
+      }
+      await api.post('/slots', {
+        doctor_id: targetDoctorId,
         slot_date: slotDate,
         start_time: startTime,
-      };
-      if (user.role === 'admin' && slotDoctorId) {
-        payload.doctor_id = Number(slotDoctorId);
-      }
-      await api.post('/slots', payload);
+      });
       setNotice(`Slot created for ${slotDate} at ${startTime}.`);
       setSlotModalOpen(false);
-      if (selectedDoctor) {
-        await openDoctorSlots(selectedDoctor);
+      if (selectedDoctor && Number(selectedDoctor.id) === targetDoctorId) {
+        setSlotViewDate(slotDate);
+        await fetchSlotsForDate(selectedDoctor, slotDate);
       }
     } catch (err) {
       setError(extractApiError(err, 'Failed to create slot'));
@@ -126,7 +156,7 @@ export default function DoctorsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Doctors &amp; Slots</h1>
           <p className="text-sm text-slate-500">
-            Browse doctors, inspect available time slots, and book appointments.
+            Browse specialists, inspect date-wise availability, and book appointments.
           </p>
         </div>
 
@@ -134,7 +164,13 @@ export default function DoctorsPage() {
           <button
             type="button"
             onClick={() => {
-              setSlotDoctorId(selectedDoctor?.id ? String(selectedDoctor.id) : '');
+              setSlotDoctorId(
+                user?.role === 'doctor' && myDoctorProfile
+                  ? String(myDoctorProfile.id)
+                  : selectedDoctor?.id
+                    ? String(selectedDoctor.id)
+                    : ''
+              );
               setSlotModalOpen(true);
             }}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-teal-700"
@@ -155,15 +191,39 @@ export default function DoctorsPage() {
         />
       )}
 
-      <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by name or specialization..."
-          className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-        />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative flex-1 sm:max-w-md">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name or specialization..."
+            className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+          >
+            <option value="">Default order</option>
+            <option value="consultation_fee">Consultation fee</option>
+            <option value="experience_years">Experience</option>
+          </select>
+          {sortBy && (
+            <select
+              value={order}
+              onChange={(e) => setOrder(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+            >
+              <option value="asc">Low → High</option>
+              <option value="desc">High → Low</option>
+            </select>
+          )}
+        </div>
       </div>
 
       {loading ? (
@@ -233,6 +293,25 @@ export default function DoctorsPage() {
           setBookingSlot(null);
         }}
       >
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <label className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+            Select Date
+          </label>
+          <input
+            type="date"
+            value={slotViewDate}
+            onChange={(e) => {
+              const nextDate = e.target.value;
+              setSlotViewDate(nextDate);
+              setBookingSlot(null);
+              if (selectedDoctor && nextDate) {
+                fetchSlotsForDate(selectedDoctor, nextDate);
+              }
+            }}
+            className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+          />
+        </div>
+
         {slotsLoading ? (
           <div className="flex items-center justify-center py-8 text-slate-500">
             <Loader2 className="mr-2 h-4 w-4 animate-spin text-teal-600" />
@@ -241,8 +320,8 @@ export default function DoctorsPage() {
         ) : slots.length === 0 ? (
           <EmptyState
             icon={Clock}
-            title="No slots available"
-            description="No appointment slots have been published for this doctor yet."
+            title="No slots for this date"
+            description={`No appointment slots found for ${slotViewDate}. Pick another date or ask the doctor to add slots.`}
           />
         ) : bookingSlot ? (
           <form onSubmit={handleBookSlot} className="space-y-4">
@@ -365,7 +444,7 @@ export default function DoctorsPage() {
 
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-              Start Time
+              Start Time (HH:MM)
             </label>
             <input
               type="time"

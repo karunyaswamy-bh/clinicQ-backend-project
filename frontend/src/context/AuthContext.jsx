@@ -1,7 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import api, { setUnauthorizedHandler, TOKEN_STORAGE_KEY } from '../lib/api';
 
+const USER_STORAGE_KEY = 'clinicq_user';
 const AuthContext = createContext(null);
+
+function readStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -10,6 +20,7 @@ export function AuthProvider({ children }) {
 
   const clearAuth = useCallback(() => {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(USER_STORAGE_KEY);
     setToken(null);
     setUser(null);
   }, []);
@@ -29,8 +40,17 @@ export function AuthProvider({ children }) {
       }
       try {
         const res = await api.get('/auth/me');
+        const me = res.data.user || res.data.data || {};
+        const cached = readStoredUser() || {};
+        const merged = {
+          id: cached.id ?? Number(me.sub) ?? me.sub,
+          name: cached.name || '',
+          email: cached.email || '',
+          role: me.role || cached.role || 'patient',
+        };
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(merged));
         if (active) {
-          setUser(res.data.user || res.data.data || null);
+          setUser(merged);
           setToken(storedToken);
         }
       } catch {
@@ -48,14 +68,30 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
     const nextToken = res.data.token || res.data.data?.token;
-    const nextUser = res.data.user || res.data.data?.user;
+    const loginUser = res.data.user || res.data.data?.user || {};
     if (!nextToken) {
       throw new Error('Invalid login response from server');
     }
     localStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
+
+    let me = {};
+    try {
+      const meRes = await api.get('/auth/me');
+      me = meRes.data.user || meRes.data.data || {};
+    } catch {
+      me = {};
+    }
+
+    const mergedUser = {
+      id: loginUser.id ?? (me.sub ? Number(me.sub) : undefined),
+      name: loginUser.name || '',
+      email: loginUser.email || email,
+      role: loginUser.role || me.role || 'patient',
+    };
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(mergedUser));
     setToken(nextToken);
-    setUser(nextUser);
-    return nextUser;
+    setUser(mergedUser);
+    return mergedUser;
   }, []);
 
   const register = useCallback(async (payload) => {

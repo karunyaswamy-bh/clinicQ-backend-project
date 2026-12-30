@@ -1,9 +1,13 @@
 import {
   CalendarCheck,
   CheckCircle2,
+  Download,
   FileText,
   Loader2,
+  Paperclip,
   Play,
+  Trash2,
+  Upload,
   UserCheck,
   XCircle,
 } from 'lucide-react';
@@ -12,7 +16,7 @@ import Alert from '../components/Alert';
 import EmptyState from '../components/EmptyState';
 import Modal from '../components/Modal';
 import { useAuth } from '../context/AuthContext';
-import api, { extractApiError } from '../lib/api';
+import api, { extractApiError, triggerBlobDownload } from '../lib/api';
 import { formatStatus, STATUS_BADGE_STYLES } from '../lib/format';
 
 const STATUS_OPTIONS = ['', 'booked', 'checked_in', 'in_consultation', 'completed', 'cancelled'];
@@ -31,8 +35,16 @@ export default function AppointmentsPage() {
   const [notesLoading, setNotesLoading] = useState(false);
   const [newDiagnosis, setNewDiagnosis] = useState('');
   const [newPrescription, setNewPrescription] = useState('');
-  const [newNoteText, setNewNoteText] = useState('');
+  const [newAdvice, setNewAdvice] = useState('');
+  const [newFollowUpDate, setNewFollowUpDate] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+
+  const [docModalAppt, setDocModalAppt] = useState(null);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [lastUploadedDoc, setLastUploadedDoc] = useState(null);
+  const [downloadDocId, setDownloadDocId] = useState('');
+  const [downloading, setDownloading] = useState(false);
 
   const loadAppointments = useCallback(async () => {
     setLoading(true);
@@ -40,7 +52,7 @@ export default function AppointmentsPage() {
     try {
       const url = statusFilter ? `/appointments?status=${statusFilter}` : '/appointments';
       const res = await api.get(url);
-      const list = res.data.appointments || res.data.data || res.data || [];
+      const list = res.data.data || res.data.appointments || [];
       setAppointments(Array.isArray(list) ? list : []);
     } catch (err) {
       setError(extractApiError(err, 'Failed to load appointments'));
@@ -59,7 +71,7 @@ export default function AppointmentsPage() {
     setNotice(null);
     try {
       const res = await api.post(`/queue/check-in/${id}`);
-      const qNum = res.data.queue_number ?? res.data.appointment?.queue_number;
+      const qNum = res.data.queue_number;
       setNotice(qNum ? `Checked in! Assigned Queue #${qNum}.` : 'Patient checked in.');
       await loadAppointments();
     } catch (err) {
@@ -105,9 +117,10 @@ export default function AppointmentsPage() {
     setNotesLoading(true);
     setError(null);
     try {
-      const res = await api.get(`/notes?appointment_id=${appt.id}`);
-      const list = res.data.notes || res.data.data || res.data || [];
-      setNotes(Array.isArray(list) ? list : []);
+      const res = await api.get('/notes?limit=50');
+      const list = res.data.data || res.data.notes || [];
+      const arr = Array.isArray(list) ? list : [];
+      setNotes(arr.filter((n) => Number(n.appointmentId) === Number(appt.id)));
     } catch (err) {
       setError(extractApiError(err, 'Failed to load consultation notes'));
     } finally {
@@ -121,20 +134,80 @@ export default function AppointmentsPage() {
     setSavingNote(true);
     setError(null);
     try {
-      await api.post('/notes', {
-        appointment_id: notesModalAppt.id,
+      const rxList = newPrescription
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const payload = {
+        appointmentId: notesModalAppt.id,
         diagnosis: newDiagnosis.trim(),
-        prescription: newPrescription.trim(),
-        notes: newNoteText.trim(),
-      });
+        prescription: rxList,
+      };
+      if (newAdvice.trim()) payload.advice = newAdvice.trim();
+      if (newFollowUpDate) payload.followUpDate = newFollowUpDate;
+
+      await api.post('/notes', payload);
       setNewDiagnosis('');
       setNewPrescription('');
-      setNewNoteText('');
+      setNewAdvice('');
+      setNewFollowUpDate('');
       await openNotes(notesModalAppt);
     } catch (err) {
       setError(extractApiError(err, 'Failed to save consultation note'));
     } finally {
       setSavingNote(false);
+    }
+  };
+
+  const handleDeleteNote = async (noteId) => {
+    if (!notesModalAppt) return;
+    setError(null);
+    try {
+      await api.delete(`/notes/${noteId}`);
+      await openNotes(notesModalAppt);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to delete note'));
+    }
+  };
+
+  const handleUploadDocument = async (e) => {
+    e.preventDefault();
+    if (!docModalAppt || !selectedFile) return;
+    setUploading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const buffer = await selectedFile.arrayBuffer();
+      const res = await api.post(`/documents/${docModalAppt.id}`, buffer, {
+        headers: {
+          'Content-Type': selectedFile.type || 'application/octet-stream',
+          'X-File-Name': selectedFile.name,
+        },
+      });
+      const created = res.data.data || res.data;
+      setLastUploadedDoc(created);
+      setDownloadDocId(created?._id || '');
+      setSelectedFile(null);
+      setNotice(`Document uploaded! Document ID: ${created?._id || 'created'}`);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to upload document (max 5 MB)'));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDownloadDocument = async (e) => {
+    e.preventDefault();
+    const id = downloadDocId.trim();
+    if (!id) return;
+    setDownloading(true);
+    setError(null);
+    try {
+      await triggerBlobDownload(`/documents/${encodeURIComponent(id)}`, `document-${id}`);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to download document'));
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -144,7 +217,7 @@ export default function AppointmentsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Appointments</h1>
           <p className="text-sm text-slate-500">
-            Track scheduled visits, queue numbers, status transitions, and consultation notes.
+            Track scheduled visits, queue numbers, status transitions, notes, and medical documents.
           </p>
         </div>
 
@@ -290,6 +363,19 @@ export default function AppointmentsPage() {
                           <FileText className="h-3.5 w-3.5" />
                           Notes
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDocModalAppt(appt);
+                            setLastUploadedDoc(null);
+                            setSelectedFile(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Paperclip className="h-3.5 w-3.5" />
+                          Docs
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -323,23 +409,44 @@ export default function AppointmentsPage() {
                     key={n._id || n.id || idx}
                     className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
                   >
-                    {n.diagnosis && (
-                      <div>
-                        <span className="font-semibold text-slate-700">Diagnosis:</span>{' '}
-                        {n.diagnosis}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        {n.diagnosis && (
+                          <div>
+                            <span className="font-semibold text-slate-700">Diagnosis:</span>{' '}
+                            {n.diagnosis}
+                          </div>
+                        )}
+                        {Array.isArray(n.prescription) && n.prescription.length > 0 && (
+                          <div>
+                            <span className="font-semibold text-slate-700">Prescription:</span>{' '}
+                            {n.prescription.join(', ')}
+                          </div>
+                        )}
+                        {n.advice && (
+                          <div className="text-slate-600">
+                            <span className="font-semibold text-slate-700">Advice:</span>{' '}
+                            {n.advice}
+                          </div>
+                        )}
+                        {n.followUpDate && (
+                          <div className="text-slate-600">
+                            <span className="font-semibold text-slate-700">Follow-up:</span>{' '}
+                            {String(n.followUpDate).slice(0, 10)}
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {n.prescription && (
-                      <div className="mt-1">
-                        <span className="font-semibold text-slate-700">Prescription:</span>{' '}
-                        {n.prescription}
-                      </div>
-                    )}
-                    {n.notes && (
-                      <div className="mt-1 text-slate-600">
-                        <span className="font-semibold text-slate-700">Notes:</span> {n.notes}
-                      </div>
-                    )}
+                      {user?.role === 'doctor' && n._id && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteNote(n._id)}
+                          title="Delete note"
+                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -355,23 +462,34 @@ export default function AppointmentsPage() {
                   required
                   value={newDiagnosis}
                   onChange={(e) => setNewDiagnosis(e.target.value)}
-                  placeholder="Diagnosis"
+                  placeholder="Diagnosis (required)"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                 />
                 <input
                   type="text"
                   value={newPrescription}
                   onChange={(e) => setNewPrescription(e.target.value)}
-                  placeholder="Prescription (optional)"
+                  placeholder="Prescription items (comma-separated)"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                 />
                 <textarea
                   rows={2}
-                  value={newNoteText}
-                  onChange={(e) => setNewNoteText(e.target.value)}
-                  placeholder="Additional notes"
+                  value={newAdvice}
+                  onChange={(e) => setNewAdvice(e.target.value)}
+                  placeholder="Medical advice (optional)"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                 />
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Follow-up Date (optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={newFollowUpDate}
+                    onChange={(e) => setNewFollowUpDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                  />
+                </div>
                 <div className="flex justify-end">
                   <button
                     type="submit"
@@ -386,6 +504,77 @@ export default function AppointmentsPage() {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={Boolean(docModalAppt)}
+        title={docModalAppt ? `Medical Documents — Appointment #${docModalAppt.id}` : 'Documents'}
+        onClose={() => setDocModalAppt(null)}
+      >
+        <div className="space-y-5">
+          {user?.role === 'patient' && (
+            <form onSubmit={handleUploadDocument} className="space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Upload Document (max 5 MB)
+              </h3>
+              <input
+                type="file"
+                required
+                onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-teal-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-teal-700"
+              />
+              <button
+                type="submit"
+                disabled={uploading || !selectedFile}
+                className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-60"
+              >
+                {uploading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                Upload
+              </button>
+              {lastUploadedDoc?._id && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                  Uploaded <strong>{lastUploadedDoc.originalName}</strong>
+                  <div className="mt-1 font-mono text-[11px]">ID: {lastUploadedDoc._id}</div>
+                </div>
+              )}
+            </form>
+          )}
+
+          <form
+            onSubmit={handleDownloadDocument}
+            className={`space-y-3 ${user?.role === 'patient' ? 'border-t border-slate-100 pt-4' : ''}`}
+          >
+            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+              Download by Document ID
+            </h3>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                required
+                value={downloadDocId}
+                onChange={(e) => setDownloadDocId(e.target.value)}
+                placeholder="MongoDB Document ID"
+                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+              />
+              <button
+                type="submit"
+                disabled={downloading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {downloading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                Download
+              </button>
+            </div>
+          </form>
+        </div>
       </Modal>
     </div>
   );

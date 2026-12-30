@@ -21,18 +21,19 @@ export default function QueuePage() {
     setLoadingDoctors(true);
     try {
       const res = await api.get('/doctors');
-      const list = res.data.doctors || res.data.data || res.data || [];
+      const list = res.data.data || res.data.doctors || [];
       const arr = Array.isArray(list) ? list : [];
       setDoctors(arr);
       if (arr.length > 0 && !selectedDoctorId) {
-        setSelectedDoctorId(String(arr[0].id));
+        const own = arr.find((d) => Number(d.user_id) === Number(user?.id));
+        setSelectedDoctorId(String(user?.role === 'doctor' && own ? own.id : arr[0].id));
       }
     } catch (err) {
       setError(extractApiError(err, 'Failed to load doctors'));
     } finally {
       setLoadingDoctors(false);
     }
-  }, [selectedDoctorId]);
+  }, [selectedDoctorId, user?.id, user?.role]);
 
   useEffect(() => {
     loadDoctors();
@@ -47,7 +48,7 @@ export default function QueuePage() {
     setError(null);
     try {
       const res = await api.get(`/queue/doctor/${doctorId}/today`);
-      const list = res.data.queue || res.data.appointments || res.data.data || res.data || [];
+      const list = res.data.data || res.data.queue || res.data.appointments || [];
       setQueue(Array.isArray(list) ? list : []);
     } catch (err) {
       setQueue([]);
